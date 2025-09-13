@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>Bluetooth Car Controller</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      background: #f5f5f5;
+      font-family: system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: #222;
+      color: white;
+      text-align: center;
+      padding: 10px;
+      font-size: 20px;
+    }
+    .status {
+      font-weight: bold;
+      font-size: 14px;
+      margin-top: 4px;
+    }
+    .container {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 10px;
+      box-sizing: border-box;
+      max-width: 600px;
+      margin: auto;
+      width: 100%;
+    }
+    .btn-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+    button {
+      font-size: clamp(16px, 5vw, 28px);
+      padding: 14px;
+      border: none;
+      border-radius: 12px;
+      background: white;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    button:active {
+      background: #ddd;
+    }
+    .big {
+      grid-column: span 3;
+      font-size: clamp(18px, 6vw, 30px);
+      padding: 16px;
+    }
+    .speed-container {
+      margin-top: 10px;
+      text-align: center;
+    }
+    input[type=range] {
+      width: 100%;
+    }
+    .log {
+      font-size: 12px;
+      background: white;
+      border-radius: 8px;
+      padding: 6px;
+      max-height: 100px;
+      overflow: auto;
+      box-shadow: inset 0 1px 3px rgba(0,0,0,0.1);
+    }
+    .connected { color: #00c851; }
+    .disconnected { color: #ff4444; }
+  </style>
+</head>
+<body>
+  <header>
+    🚗 Bluetooth Car Controller
+    <div class="status disconnected" id="status">Disconnected</div>
+  </header>
+
+  <div class="container">
+    <div>
+      <button id="connectBtn">🔌 Connect</button>
+      <button id="disconnectBtn" disabled>⛔ Disconnect</button>
+
+      <div class="btn-grid" style="margin-top:15px;">
+        <button id="btnF">▲ Forward</button>
+        <button id="btnS">■ Stop</button>
+        <button id="btnB">▼ Backward</button>
+
+        <button id="btnL">◀ Left</button>
+        <button id="btnY">🔊 Horn</button>
+        <button id="btnR">▶ Right</button>
+
+        <button id="btnX">💡 Light ON</button>
+        <button id="btnx">💡 Light OFF</button>
+      </div>
+
+      <div class="speed-container">
+        <label for="speedRange">Speed: <span id="speedVal">9</span></label>
+        <input id="speedRange" type="range" min="0" max="9" value="9" />
+      </div>
+
+      <div class="btn-grid" style="margin-top:10px;">
+        <button id="btnAuto" class="big">A → Auto (Line Follow)</button>
+        <button id="btnManual" class="big">M → Manual</button>
+      </div>
+    </div>
+
+    <div class="log" id="log"></div>
+  </div>
+
+<script>
+const UART_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const UART_TX_CHAR = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const UART_RX_CHAR = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+
+let device = null, server = null, txChar = null, rxChar = null;
+const statusEl = document.getElementById('status');
+const logEl = document.getElementById('log');
+
+function log(msg) {
+  const ts = new Date().toLocaleTimeString();
+  logEl.innerHTML = `[${ts}] ${msg}<br>` + logEl.innerHTML;
+}
+
+function setStatus(text, cls) {
+  statusEl.textContent = text;
+  statusEl.className = "status " + cls;
+}
+
+async function connectBluetooth() {
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [UART_SERVICE] }]
+    });
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    server = await device.gatt.connect();
+    const service = await server.getPrimaryService(UART_SERVICE);
+    txChar = await service.getCharacteristic(UART_TX_CHAR);
+    try {
+      rxChar = await service.getCharacteristic(UART_RX_CHAR);
+      await rxChar.startNotifications();
+      rxChar.addEventListener('characteristicvaluechanged', e => {
+        const data = new TextDecoder().decode(e.target.value);
+        log('Received: ' + data);
+      });
+    } catch(e) { log('RX not available'); }
+    setStatus('Connected','connected');
+    document.getElementById('connectBtn').disabled = true;
+    document.getElementById('disconnectBtn').disabled = false;
+    log('Connected and ready.');
+  } catch (err) {
+    log('Error: ' + err);
+    setStatus('Disconnected','disconnected');
+  }
+}
+
+function onDisconnected() {
+  setStatus('Disconnected','disconnected');
+  document.getElementById('connectBtn').disabled = false;
+  document.getElementById('disconnectBtn').disabled = true;
+  txChar = null;
+}
+
+async function disconnectBluetooth() {
+  if (device && device.gatt.connected) await device.gatt.disconnect();
+  onDisconnected();
+}
+
+async function sendCmd(ch) {
+  if (!txChar) { log('Not connected'); return; }
+  await txChar.writeValue(new TextEncoder().encode(ch));
+  log('Sent: ' + ch);
+}
+
+// Wire UI
+document.getElementById('connectBtn').addEventListener('click', connectBluetooth);
+document.getElementById('disconnectBtn').addEventListener('click', disconnectBluetooth);
+
+const mapping = {
+  btnF:'F', btnB:'B', btnL:'L', btnR:'R', btnS:'S',
+  btnY:'Y', btnX:'X', btnx:'x', btnAuto:'A', btnManual:'M'
+};
+for (const id in mapping) {
+  document.getElementById(id).addEventListener('click', ()=>sendCmd(mapping[id]));
+}
+
+const speedRange = document.getElementById('speedRange');
+const speedVal = document.getElementById('speedVal');
+speedRange.addEventListener('input', () => {
+  speedVal.textContent = speedRange.value;
+  sendCmd(speedRange.value);
+});
+
+// Keyboard control (optional)
+document.addEventListener('keydown', e => {
+  const k = e.key.toUpperCase();
+  if(mapping[k]) sendCmd(k);
+  if(/[0-9]/.test(k)) { speedRange.value=k; speedVal.textContent=k; sendCmd(k); }
+});
+</script>
+</body>
+</html>
